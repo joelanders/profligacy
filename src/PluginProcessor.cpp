@@ -61,9 +61,18 @@ static int prophecy_setenv(const char *name, const char *value, int overwrite)
 
 namespace {
 // Multi-core DSP is a property of this computer, not of a project: it is kept in
-// the user's Profligacy settings next to the firmware folder, defaulting to on.
+// the user's Profligacy settings next to the firmware folder.
 // The engine applies PROPHECY_MULTICORE_DSP=0|1 over it when it starts; while
 // that troubleshooting override is set, the editor shows it and saves nothing.
+// On by default on macOS, where the worker takes the audio thread's real-time
+// policy. On Windows and Linux it runs at normal priority, so a busy host could
+// pre-empt it and cause dropouts, and it hasn't been tried there: it starts off.
+#if defined(__APPLE__)
+constexpr bool kMultiCoreDspDefault = true;
+#else
+constexpr bool kMultiCoreDspDefault = false;
+#endif
+
 bool multiCoreDspOverridden()
 {
 	const char *value = std::getenv("PROPHECY_MULTICORE_DSP");
@@ -72,7 +81,7 @@ bool multiCoreDspOverridden()
 
 void applyMultiCoreDspPreference()
 {
-	ProphecyEngine::setMultiCoreDsp(juce::PropertiesFile(romloc::settingsOptions()).getBoolValue("multiCoreDsp", true));
+	ProphecyEngine::setMultiCoreDsp(juce::PropertiesFile(romloc::settingsOptions()).getBoolValue("multiCoreDsp", kMultiCoreDspDefault));
 }
 
 juce::var multiCoreDspSettings()
