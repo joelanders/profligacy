@@ -42,6 +42,9 @@ def main():
     ap.add_argument('--multicore', action='store_true', help='Enable multi-core DSP execution (the DSP cluster)')
     ap.add_argument('--multicore-toggle-blocks', type=int, default=0,
         help='Flip the multi-core preference every N callbacks, checking exact output across switches')
+    ap.add_argument('--soft-reset-at', type=float, metavar='SECONDS',
+        help='Soft-reset the machine once at this emulated time. The plug-in never does this; '
+             'it checks that a reset with the multi-core DSP cluster active is safe and exact')
     ap.add_argument('--require-no-misses', action='store_true')
     ap.add_argument('--timeout', type=float, default=120)
     ap.add_argument('--reference', type=Path, help='Previous run directory; compare exact PCM, origin and MIDI')
@@ -57,6 +60,8 @@ def main():
         ap.error('duration, speed and timeout must be finite')
     if args.multicore_toggle_blocks < 0:
         ap.error('--multicore-toggle-blocks must not be negative')
+    if args.soft_reset_at is not None and not (0 < args.soft_reset_at < args.seconds and math.isfinite(args.soft_reset_at)):
+        ap.error('--soft-reset-at must be inside the run')
     if args.all_programs and args.seconds < 130:
         ap.error('--all-programs requires at least 130 seconds')
     out = args.output.resolve()
@@ -82,6 +87,8 @@ def main():
             ('KPROP_DSP_STATE_DIGEST', args.digest)]:
         if enabled:
             settings[key] = '1'
+    if args.soft_reset_at is not None:
+        settings['KPROP_TEST_SOFT_RESET_AT'] = repr(args.soft_reset_at)
     env = {k:v for k,v in os.environ.items() if not k.startswith(
         ('KPROP_', 'PROPHOST_', 'PROPHECY_', 'PROFLIGACY_', 'SDL_'))}
     env.update(settings)
