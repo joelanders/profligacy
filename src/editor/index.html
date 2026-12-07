@@ -1089,11 +1089,11 @@
       {l:"Scale",p:26,min:0,max:11,en:["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"],off:19,v:0},
       {l:"Rnd Pit",p:28,min:0,max:99,off:20,v:50} ]},
     {t:"Performance",tab:"COMMON",span:12, k:[
-      {l:"PE1",p:635,min:0,max:127,off:158,v:64},
-      {l:"PE2",p:636,min:0,max:127,off:172,v:64},
-      {l:"PE3",p:637,min:0,max:127,off:207,v:64},
-      {l:"PE4",p:638,min:0,max:127,off:59,v:64},
-      {l:"PE5",p:639,min:0,max:127,off:61,v:64},
+      {l:"PE1",p:635,min:0,max:127,off:525,v:64},
+      {l:"PE2",p:636,min:0,max:127,off:526,v:64},
+      {l:"PE3",p:637,min:0,max:127,off:527,v:64},
+      {l:"PE4",p:638,min:0,max:127,off:528,v:64},
+      {l:"PE5",p:639,min:0,max:127,off:529,v:64},
       {l:"Porta",p:640,min:0,max:1,en:["OFF","ON"],off:530,v:0} ]}
   ];
 
@@ -1421,8 +1421,15 @@
     const first=row.enum && row.enum[0];
     return first==="EG1" ? 1 : first==="LFO1" ? 7 : 0;
   }
+  // A stored select value outside its mod-source range is not one of the row's choices. Editor builds
+  // from before this encoding was known wrote 0-based indices, so saved programs can hold such bytes:
+  // decode them as unknown (null) instead of clamping them to the first or last choice.
+  function selectOutOfRange(row,value){
+    return selectBase(row)!==0 && (value<row.min || value>row.max);
+  }
   function decodedRawByte(row,rawByte){
     let value=(rawByte|0)-selectBase(row);
+    if(selectOutOfRange(row,value)) return null;
     if(row.value_type==="bipolar" && value>=128) value-=256;
     if(row.min!=null) value=Math.max(row.min,value);
     if(row.max!=null) value=Math.min(row.max,value);
@@ -1441,6 +1448,7 @@
     if(off<0 || off>=raw.length) return null;
     if(row.bit_width!=null){
       let v=((raw[off]>>row.bit_shift)&((1<<row.bit_width)-1))-selectBase(row);
+      if(selectOutOfRange(row,v)) return null;
       if(row.value_type==="bipolar" && (v&(1<<(row.bit_width-1)))) v-=1<<row.bit_width;
       if(row.min!=null) v=Math.max(row.min,v);
       if(row.max!=null) v=Math.min(row.max,v);
@@ -1670,7 +1678,9 @@
     if(meta){
       const delta=document.createElement("span"); delta.className="changevalue";
       delta.textContent="init "+formattedDeepValue(row,row.__initValue)+" → "+
-        formattedDeepValue(row,row.__currentValue); meta.appendChild(delta);
+        (row.__currentValue==null && row.__storedByte!=null
+          ? "stored "+row.__storedByte+" (not a choice)" : formattedDeepValue(row,row.__currentValue));
+      meta.appendChild(delta);
     }
     const activeOsc=row.section!=="OSC-Specific Blocks" ||
       (!!slot && OSC_SETS[currentOscSet()][slot-1]===model);
@@ -1692,6 +1702,7 @@
     const fieldDecode=(row,byte)=>{
       if(row.bit_width==null) return decodedRawByte(row,byte);
       let v=((byte>>row.bit_shift)&((1<<row.bit_width)-1))-selectBase(row);
+      if(selectOutOfRange(row,v)) return null;
       if(row.value_type==="bipolar" && (v&(1<<(row.bit_width-1)))) v-=1<<row.bit_width;
       return v;
     };
@@ -1703,7 +1714,7 @@
         const iv=fieldDecode(row,FIRMWARE_INIT_V17[off]), cv=fieldDecode(row,raw[off]);
         if(row.bit_width!=null && iv===cv) return; // another field in this byte changed, not ours
         const copy=Object.assign({},row,{__category:changeCategory(row),__absoluteOffset:off,
-          __initValue:iv,__currentValue:cv});
+          __initValue:iv,__currentValue:cv,__storedByte:raw[off]|0});
         addCandidate(off,copy);
       });
     const currentSet=OSC_SETS[oscSetForRaw(raw)], initSet=OSC_SETS[oscSetForRaw(FIRMWARE_INIT_V17)];
@@ -1719,7 +1730,7 @@
           if(row.bit_width!=null && iv===cv) return;
           const copy=Object.assign({},row,{__slot:slot,__model:model,__category:"sound",
             __displaySection:"Oscillators",__displaySubsection:"OSC "+slot+" · "+row.subsection,
-            __absoluteOffset:off,__initValue:iv,__currentValue:cv});
+            __absoluteOffset:off,__initValue:iv,__currentValue:cv,__storedByte:raw[off]|0});
           addCandidate(off,copy);
         });
     }
