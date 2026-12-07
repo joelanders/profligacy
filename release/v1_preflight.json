@@ -17,10 +17,10 @@
   ],
   "dependencies": {
     "extern/JUCE": "2cdfca8feb300fb424002ba2c2751569e5bacb64",
-    "extern/mame": "eb19791d0286f5de5492ac0303b776af475e2e29"
+    "extern/mame": "a11fc0b72fd93da2ed10758568a7cbcb71429c75"
   },
   "dependency_trees": {
-    "extern/mame": "cd0c0d5b7bf7f14decec74dc45caaf1b517fc6b9"
+    "extern/mame": "4b6b8e7ac544d4a0ee1a5dc9f6567a0c3db38c4b"
   },
   "mandatory_ctests": [
     "audio_timeline",

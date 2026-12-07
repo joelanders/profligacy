@@ -21,8 +21,8 @@ permissions:
   contents: read
 
 env:
-  MAME_SHA: eb19791d0286f5de5492ac0303b776af475e2e29
-  MAME_TREE: cd0c0d5b7bf7f14decec74dc45caaf1b517fc6b9
+  MAME_SHA: a11fc0b72fd93da2ed10758568a7cbcb71429c75
+  MAME_TREE: 4b6b8e7ac544d4a0ee1a5dc9f6567a0c3db38c4b
 
 jobs:
   macos-arm64:
