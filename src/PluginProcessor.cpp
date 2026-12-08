@@ -1572,6 +1572,47 @@ static juce::var sysexRefusal(const juce::String &why)
 	return juce::var(obj);
 }
 
+// Editor window size in logical pixels. The panel is authored in a 1480x720 design
+// space; the default is 80% of it.
+constexpr int kEditorDefaultWidth = 1184, kEditorDefaultHeight = 576;
+
+// Test runs always open at the default size and leave the saved one alone.
+static bool editorSizeIsFixedForTests()
+{
+	return std::getenv("PROPHECY_EDITOR_SELFTEST") != nullptr
+		|| std::getenv("PROFLIGACY_EDITOR_SMOKE") != nullptr;
+}
+
+// The size the user last dragged the window to on this computer, or the default.
+static juce::Point<int> initialEditorSize(const juce::ComponentBoundsConstrainer &limits)
+{
+	int width = kEditorDefaultWidth, height = kEditorDefaultHeight;
+	if (!editorSizeIsFixedForTests())
+	{
+		juce::PropertiesFile props(romloc::settingsOptions());
+		width = props.getIntValue("editorWidth", width);
+		height = props.getIntValue("editorHeight", height);
+	}
+	// A size saved with a larger display attached has to fit what is here now: the grip
+	// is in the bottom-right corner, and a host window may offer no other way to shrink.
+	int fitWidth = 0, fitHeight = 0;
+	for (const auto &usable : juce::Desktop::getInstance().getDisplays().getRectangleList(true))
+	{
+		fitWidth = juce::jmax(fitWidth, usable.getWidth());
+		fitHeight = juce::jmax(fitHeight, usable.getHeight() - 64); // title bar, host frame
+	}
+	if (fitWidth > 0) width = juce::jmin(width, fitWidth);
+	if (fitHeight > 0) height = juce::jmin(height, fitHeight);
+	return { juce::jmax(limits.getMinimumWidth(), width), juce::jmax(limits.getMinimumHeight(), height) };
+}
+
+// Pointer travel reported by the page's resize grip, as whole pixels.
+static int editorDragPixels(const juce::var &value)
+{
+	const double pixels = (double) value;
+	return std::isfinite(pixels) ? juce::roundToInt(juce::jlimit(-16384.0, 16384.0, pixels)) : 0;
+}
+
 class ProphecyEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
@@ -1593,13 +1634,16 @@ public:
 				startTimer(1000);
 			}
 		}
-		// Faceplate aspect: the panel is authored in a 1480x720 design space.
-		setResizable(true, true);
+		// The host may resize the window. JUCE's own drag corner is not used: it is
+		// painted underneath the web view, where it can be neither seen nor grabbed, so
+		// the page draws a grip and reports the drag through editorResize* below.
+		setResizable(true, false);
 		// Keep only a useful minimum.  The previous 1440 px ceiling made tall
 		// editor layouts stop resizing for no UI or engine reason; the host/window
 		// manager can impose its own practical screen bounds.
 		setResizeLimits(740, 360, 16384, 16384);
-		setSize(1184, 576);
+		const auto size = initialEditorSize(*getConstrainer());
+		setSize(size.x, size.y);
 		addAndMakeVisible(m_web);
 	#if JUCE_WEB_BROWSER_RESOURCE_PROVIDER_AVAILABLE
 		m_web.goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
@@ -1628,6 +1672,22 @@ private:
 		if (m_diag == nullptr) return;
 		const double elapsed = (juce::Time::getMillisecondCounterHiRes() - m_diagStartMs) / 1000.0;
 		m_diag->logMessage("t=" + juce::String(elapsed, 3) + " " + message);
+	}
+
+	// Resizes the editor within its limits. The plug-in wrapper passes the new size on
+	// to the host's window.
+	void requestEditorSize(int width, int height)
+	{
+		setBoundsConstrained(getBounds().withSize(width, height));
+	}
+
+	void saveEditorSize()
+	{
+		if (editorSizeIsFixedForTests()) return;
+		juce::PropertiesFile props(romloc::settingsOptions());
+		props.setValue("editorWidth", getWidth());
+		props.setValue("editorHeight", getHeight());
+		props.saveIfNeeded();
 	}
 
 	void timerCallback() override
@@ -1721,6 +1781,7 @@ window.addEventListener('load', () => window.__JUCE__.backend.emitEvent('proflig
 	ProphecyAudioProcessor   &m_proc;
 	std::unique_ptr<juce::FileLogger> m_diag;
 	double m_diagStartMs = 0.0;
+	juce::Rectangle<int> m_resizeStart; // editor bounds when a grip drag began; empty otherwise
 	juce::WebBrowserComponent m_web {
 		juce::WebBrowserComponent::Options{}
 	#if JUCE_WINDOWS
@@ -2171,6 +2232,44 @@ window.addEventListener('load', () => window.__JUCE__.backend.emitEvent('proflig
 				[this](const juce::Array<juce::var> &args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
 				{
 					if (args.size() >= 2) { diag("UI setGlobalParam param=" + juce::String((int) args[0]) + " value=" + juce::String((int) args[1])); m_proc.setParamG(0, (int) args[0], (int) args[1]); }
+					complete(juce::var{});
+				})
+			.withNativeFunction("editorResizeBegin",
+				[this](const juce::Array<juce::var> &args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+				{
+					juce::ignoreUnused(args);
+					m_resizeStart = getBounds();
+					complete(juce::var{});
+				})
+			.withNativeFunction("editorResizeDrag",
+				[this](const juce::Array<juce::var> &args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+				{
+					// args: pointer travel since editorResizeBegin, x then y.
+					if (args.size() >= 2 && !m_resizeStart.isEmpty())
+						requestEditorSize(m_resizeStart.getWidth() + editorDragPixels(args[0]),
+							m_resizeStart.getHeight() + editorDragPixels(args[1]));
+					complete(juce::var{});
+				})
+			.withNativeFunction("editorResizeEnd",
+				[this](const juce::Array<juce::var> &args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+				{
+					juce::ignoreUnused(args);
+					// A click on the grip that moved nothing leaves the saved size alone.
+					if (!m_resizeStart.isEmpty() && getBounds() != m_resizeStart)
+					{
+						diag("UI editorResize " + juce::String(getWidth()) + "x" + juce::String(getHeight()));
+						saveEditorSize();
+					}
+					m_resizeStart = {};
+					complete(juce::var{});
+				})
+			.withNativeFunction("editorResizeReset",
+				[this](const juce::Array<juce::var> &args, juce::WebBrowserComponent::NativeFunctionCompletion complete)
+				{
+					juce::ignoreUnused(args);
+					m_resizeStart = {};
+					requestEditorSize(kEditorDefaultWidth, kEditorDefaultHeight);
+					saveEditorSize();
 					complete(juce::var{});
 				})
 			.withNativeFunction("selfTestReport",

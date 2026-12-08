@@ -45,6 +45,21 @@ class ProductIdentityTests(unittest.TestCase):
         self.assertIn("setResizeLimits(740, 360, 16384, 16384);", processor)
         self.assertNotIn("setResizeLimits(740, 360, 2960, 1440);", processor)
 
+    def test_editor_window_is_resized_from_a_grip_in_the_page(self) -> None:
+        # JUCE's own drag corner is painted underneath the web view, so a host window
+        # without a resizable frame could not be resized at all. The page draws the grip
+        # and the processor resizes the editor from the drag it reports.
+        processor = (ROOT / "src/PluginProcessor.cpp").read_text(encoding="utf-8")
+        editor = (ROOT / "src/editor/index.html").read_text(encoding="utf-8")
+        self.assertEqual(1, editor.count('<div id="resizegrip"'))
+        self.assertIn("#resizegrip{position:fixed; right:0; bottom:0;", editor)
+        self.assertIn("setResizable(true, false);", processor)
+        for name in ("editorResizeBegin", "editorResizeDrag", "editorResizeEnd", "editorResizeReset"):
+            self.assertIn(f"native('{name}'", editor)
+            self.assertIn(f'.withNativeFunction("{name}",', processor)
+        # Both in-window self-tests exercise it, with and without firmware.
+        self.assertEqual(2, editor.count("await selfTestResizeGrip(ok);"))
+
     def test_public_mame_dependency_has_no_private_tracking_branch(self) -> None:
         modules = (ROOT / ".gitmodules").read_text(encoding="utf-8")
         self.assertIn("https://github.com/joelanders/mame-profligacy.git", modules)
