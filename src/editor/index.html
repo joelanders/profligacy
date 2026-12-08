@@ -38,6 +38,12 @@
     -webkit-font-smoothing:antialiased; user-select:none; -webkit-user-select:none; overflow:hidden}
   .wrap{width:100%; height:100%; display:flex; flex-direction:column; margin:0; padding:14px 18px 12px}
   .wrap[hidden]{display:none} /* author display:flex must not defeat the hidden attribute */
+  /* Window drag corner. The plug-in window's own corner is painted underneath this page,
+     so the page provides one. It stays above every view, dialog and overlay. */
+  #resizegrip{position:fixed; right:0; bottom:0; width:16px; height:16px; z-index:1000;
+    cursor:nwse-resize; touch-action:none; opacity:.55;
+    background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Cpath d='M14 4L4 14M14 8.5L8.5 14M14 13L13 14' fill='none' stroke='%23aeb5aa' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat}
+  #resizegrip:hover{opacity:1}
 
   .top{display:flex; align-items:center; gap:16px; margin-bottom:12px; flex:0 0 auto}
   .brand{font-weight:600; font-size:15px; white-space:nowrap}
@@ -719,6 +725,7 @@
 </style>
 </head>
 <body>
+<div id="resizegrip" title="Drag to resize the window. Double-click for the default size."></div>
 <!-- PANEL view: hardware-faithful geometry/controls (Canvas port of the sokol GUI panel). Default. -->
 <div id="panelview"><canvas id="face"></canvas></div>
 <div class="viewchips">
@@ -3556,6 +3563,76 @@
   document.getElementById('mmsync').addEventListener('click', () => syncPatch());
   renderMatrix();
 
+  // ======================= window resize grip =======================
+  // The drag is reported as pointer travel since it began; the plug-in adds that to the
+  // size the window had then. Screen coordinates are used because the page's own
+  // coordinates move with the corner being dragged.
+  (function installResizeGrip(){
+    const grip = document.getElementById('resizegrip');
+    let drag = null;
+    grip.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      drag = {id:e.pointerId, x:e.screenX, y:e.screenY, dx:0, dy:0};
+      try { grip.setPointerCapture(e.pointerId); } catch (_) {} // synthetic test pointers can't be captured
+      native('editorResizeBegin');
+    });
+    grip.addEventListener('pointermove', e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.screenX - drag.x, dy = e.screenY - drag.y;
+      if (dx === drag.dx && dy === drag.dy) return;
+      drag.dx = dx; drag.dy = dy;
+      native('editorResizeDrag', dx, dy);
+    });
+    const end = e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      drag = null;
+      native('editorResizeEnd');
+    };
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+    grip.addEventListener('lostpointercapture', end);
+    grip.addEventListener('dblclick', () => native('editorResizeReset'));
+  })();
+
+  // Self-test for the grip, run in the real editor window by both self-tests below: it
+  // must be the topmost element in its corner, and a drag on it must reach the window
+  // and come back as a new viewport size. The drags shrink the window, which no screen
+  // size can refuse, and the window ends at the size it started with.
+  async function selfTestResizeGrip(ok){
+    const grip = document.getElementById('resizegrip');
+    const r = grip.getBoundingClientRect();
+    const cx = r.left + r.width/2, cy = r.top + r.height/2;
+    const top = document.elementFromPoint(cx, cy);
+    ok('resize grip is on top in its corner', top === grip, top ? (top.id || top.tagName) : 'nothing');
+    const w0 = window.innerWidth, h0 = window.innerHeight;
+    const near = (w, h) => Math.abs(window.innerWidth - w) <= 2 && Math.abs(window.innerHeight - h) <= 2;
+    const settle = async (w, h) => {
+      for (let i = 0; i < 60 && !near(w, h); i++) await new Promise(res => setTimeout(res, 50));
+      return near(w, h);
+    };
+    const pointer = (type, dx, dy) => grip.dispatchEvent(new PointerEvent(type, {
+      bubbles:true, cancelable:true, pointerId:1, pointerType:'mouse', isPrimary:true,
+      button:0, buttons:type === 'pointerup' ? 0 : 1,
+      clientX:cx + dx, clientY:cy + dy, screenX:900 + dx, screenY:700 + dy}));
+    const size = () => window.innerWidth + 'x' + window.innerHeight;
+    pointer('pointerdown', 0, 0);
+    pointer('pointermove', -96, -48);
+    ok('dragging the grip resizes the window', await settle(w0 - 96, h0 - 48), w0 + 'x' + h0 + ' -> ' + size());
+    pointer('pointermove', 0, 0);
+    pointer('pointerup', 0, 0);
+    ok('dragging back restores the size', await settle(w0, h0), size());
+    // Self-test runs always open at the default size, so that is where a reset must land.
+    pointer('pointerdown', 0, 0);
+    pointer('pointermove', -40, -20);
+    pointer('pointerup', -40, -20);
+    const shrunk = await settle(w0 - 40, h0 - 20), shrunkTo = size();
+    grip.dispatchEvent(new MouseEvent('dblclick', {bubbles:true, cancelable:true}));
+    ok('double-clicking the grip returns to the default size', shrunk && await settle(w0, h0), shrunkTo + ' -> ' + size());
+    pointer('pointermove', -96, -48); // a move with no button held must do nothing
+    await new Promise(res => setTimeout(res, 300));
+    ok('the grip ignores moves outside a drag', near(w0, h0), size());
+  }
 
   // ======================= built-in smoke test =======================
   // Shared by the real-editor self-test and the panel renderer below.
@@ -4167,6 +4244,9 @@
       native('selectArpPattern',0); // restore A00's displayed PAT:UP performance selection
       deepMode='program'; renderEditMode();
 
+      // 5h2) Window resize grip: the page's pointer handlers, the bridge and the real window.
+      await selfTestResizeGrip(ok);
+
       // 5i) Bridge-wiring smoke goes last: all twenty selection intents cross the real
       // bridge, where C++ coalesces them to the latest patch. The headless
       // rapid-patch-browse scenario owns the reply-dependent recovery regression.
@@ -4206,6 +4286,7 @@
       ok('ROM-picker button present', !!document.getElementById('rompick'));
       const cv = document.getElementById('face'); // faceplate still renders behind the overlay
       ok('faceplate rendered behind overlay', cv && cv.width > 0);
+      await selfTestResizeGrip(ok); // the window must be resizable before any firmware is chosen
     } catch (err){ ok('EXCEPTION', false, err && (err.message || String(err))); }
     const passed = res.filter(r => r.pass).length;
     native('selfTestReport', JSON.stringify({mode:'no-rom', passed, total: res.length, results: res}));
