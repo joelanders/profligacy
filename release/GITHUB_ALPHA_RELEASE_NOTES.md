@@ -1,32 +1,39 @@
-# Profligacy 1.0.0 alpha 8
+# Profligacy 1.0.0 alpha 9
 
 Profligacy is an independent AU, VST3, and standalone software instrument
 compatible with user-supplied Korg Prophecy firmware. It is not affiliated with
 or endorsed by Korg.
 
-## Changes in alpha 8
+## Changes in alpha 9
 
-- Reduced internal audio buffering, report the processing delay to the DAW for
-  latency compensation, and keep MIDI and audio aligned across sample rates,
-  changing buffer sizes, and long sessions.
-- Added deterministic faster-than-real-time rendering and VST3 prefetch support.
-- Hardened engine startup, shutdown, stopped-transport saves, and project/preset
-  restoration so the first note and restored edit buffer are handled reliably.
-- Exposed Speed, Knobs 1-5, Wheels 1-2, and X/Y/Z as stable AU and VST3 host
-  parameters. Panel gestures can now be recorded as DAW automation, external
-  automation is mirrored by the panel, and the pitch wheel returns to center
-  when a panel gesture ends.
-- Added the complete A00-B63 factory-program list to AU and VST3. DAW program
-  automation and MIDI clips with Bank/Sub-Bank/Program fields now select the
-  corresponding firmware patch, while project restore continues to preserve an
-  edited sound rather than replacing it with its factory source.
-- Unified panel and host patch selection behind one safely paced, latest-wins
-  firmware path. Rapid selections coalesce, transport seeks cannot bypass the
-  safety interval, and externally selected patches update the panel display.
-- Refined the editor with rectangular value fills, a shared dark canvas, and
-  clearer control state throughout the program view.
-- Expanded cross-platform regressions and packaged-plugin checks for latency,
-  lifecycle, state restore, automation, and Program Change behavior.
+- Added a **Multi-core DSP** option on the new **Settings** page. It runs the
+  three sound DSPs on a second CPU core, which gives more headroom against
+  dropouts; the sound is bit-identical either way. Offline renders took about a
+  third less time on an Apple M2 Pro, and an Intel i7 iMac that used to fall
+  behind now plays in real time. It is on by default on macOS and off on
+  Windows, can be switched while playing, and is saved per computer rather than
+  in projects. `PROPHECY_MULTICORE_DSP=0` or `=1` forces it off or on for
+  troubleshooting.
+- The editor window can be resized from the grip in its bottom-right corner.
+  Before, hosts such as Ableton Live offered no way to resize it. The size is
+  remembered; double-click the grip for the default size.
+- Added SysEx file import and export for every Prophecy dump type: the edit
+  buffer, one program, Bank A or B, all programs, one or all arpeggio patterns,
+  global settings, and all data. Use the **SysEx** button, the **SYSEX** menu in
+  the program browser, or right-click a program. Import lists what a file
+  contains and what it will replace before anything is sent, and a single
+  program, bank, or pattern can go into a different slot. Transfers run at real
+  MIDI speed (about 13 seconds for a bank) and can be cancelled. Imported global
+  data keeps the synth's MIDI channel and program-select settings.
+- Fixed the editor's EG and LFO select parameters, such as Filter 1 Cutoff
+  Mod.EG and the oscillator LFO selects. Choosing EG1 used to switch the route
+  off, and loaded programs showed the wrong EG or LFO. PE Knob 2 Value now shows
+  the knob's value instead of the oscillator type. Fix contributed by dfl.
+- Fixed rare extra ticks of the emulated H8 controller's interval timer during
+  dense MIDI. Separately, the controller emulation is about 5% faster on Apple
+  silicon, with bit-identical output.
+- Profligacy now builds from source on Linux x64 (VST3 and standalone); see the
+  README. There is no Linux download yet.
 
 ## Supported systems
 
@@ -93,6 +100,12 @@ an experimental preview and does not include an installer or code signature.
 - Intel Macs and macOS releases older than 15.0 are unsupported by this alpha.
 - Windows x64 is supplied as an unsigned experimental preview; macOS arm64 is
   the primary supported alpha target.
+- Multi-core DSP is off by default on Windows, because it hasn't been tried in
+  real time on a Windows PC yet. If you use Windows, please turn it on in
+  **Settings** and tell us how it goes in a GitHub issue at
+  https://github.com/joelanders/profligacy/issues: your CPU, DAW, and buffer
+  size, and whether you hear crackles or dropouts with it on and with it off.
+- SysEx import reads `.syx` files only; `.mid` files are not supported yet.
 - The native TMS57002 JIT is the default on both Windows x64 and macOS arm64.
   For troubleshooting, set `PROPHECY_DSP_ENGINE=interpreter` before launch.
 
