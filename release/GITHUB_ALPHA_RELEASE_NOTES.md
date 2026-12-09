@@ -100,8 +100,11 @@ an experimental preview and does not include an installer or code signature.
 - Intel Macs and macOS releases older than 15.0 are unsupported by this alpha.
 - Windows x64 is supplied as an unsigned experimental preview; macOS arm64 is
   the primary supported alpha target.
-- Multi-core DSP is off by default on Windows. It can be turned on in Settings,
-  but has not been tried in real time there.
+- Multi-core DSP is off by default on Windows, because it hasn't been tried in
+  real time on a Windows PC yet. If you use Windows, please turn it on in
+  **Settings** and tell us how it goes in a GitHub issue at
+  https://github.com/joelanders/profligacy/issues: your CPU, DAW, and buffer
+  size, and whether you hear crackles or dropouts with it on and with it off.
 - SysEx import reads `.syx` files only; `.mid` files are not supported yet.
 - The native TMS57002 JIT is the default on both Windows x64 and macOS arm64.
   For troubleshooting, set `PROPHECY_DSP_ENGINE=interpreter` before launch.
