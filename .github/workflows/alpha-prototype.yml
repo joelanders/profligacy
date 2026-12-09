@@ -463,7 +463,6 @@ jobs:
           ProphecyPlugin_VST3
           ProphecyPlugin_Standalone
           ProphecyArtifactHost
-          ProphecyPluginLatencyHost
           ProphecyPluginTimingHost
           ProphecyPluginRtSafetyTest
           ProphecyMultiInstanceContractTest
