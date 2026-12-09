@@ -6,12 +6,13 @@ on:
       target:
         description: Release target to build
         required: true
-        default: both
+        default: all
         type: choice
         options:
-          - both
+          - all
           - macos-arm64
           - windows-x64
+          - linux-x64
 
 concurrency:
   group: alpha-release-${{ github.ref }}-${{ inputs.target }}
@@ -27,7 +28,7 @@ env:
 jobs:
   macos-arm64:
     name: release-macos-arm64
-    if: inputs.target == 'both' || inputs.target == 'macos-arm64'
+    if: inputs.target == 'all' || inputs.target == 'macos-arm64'
     runs-on: macos-15
     timeout-minutes: 120
     steps:
@@ -180,7 +181,7 @@ jobs:
 
   windows-x64:
     name: release-windows-x64
-    if: inputs.target == 'both' || inputs.target == 'windows-x64'
+    if: inputs.target == 'all' || inputs.target == 'windows-x64'
     runs-on: windows-2022
     timeout-minutes: 120
     steps:
@@ -409,5 +410,123 @@ jobs:
           path: |
             ${{ runner.temp }}/Profligacy-1.0.0-alpha.9-Windows-x64-experimental.zip
             ${{ runner.temp }}/Profligacy-1.0.0-alpha.9-Windows-x64-experimental.zip.sha256
+          retention-days: 7
+          if-no-files-found: error
+
+  linux-x64:
+    name: release-linux-x64
+    if: inputs.target == 'all' || inputs.target == 'linux-x64'
+    # Built on the oldest supported Ubuntu LTS so the download also runs on
+    # newer distributions (the binary links the system's shared libraries).
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Check out pinned dependencies
+        run: |
+          git submodule update --init --depth 1 extern/JUCE
+          git submodule update --init --depth 1 extern/mame
+          test "$(git -C extern/mame rev-parse HEAD)" = "$MAME_SHA"
+          test "$(git -C extern/mame rev-parse 'HEAD^{tree}')" = "$MAME_TREE"
+      - name: Install the README's Linux build packages and gcc 12
+        # The README's apt list, gcc 12 (the oldest gcc the README covers),
+        # and xvfb for the packaged-plugin gates below.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake git python3 python3-numpy pkg-config \
+            libsdl2-dev libsdl2-ttf-dev libpulse-dev libx11-dev libxext-dev libxi-dev \
+            libxinerama-dev libxrandr-dev libxcursor-dev libxcomposite-dev \
+            libfontconfig1-dev libfreetype-dev libasound2-dev libgl-dev \
+            libgtk-3-dev libwebkit2gtk-4.1-dev \
+            gcc-12 g++-12 xvfb zip
+          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-12 120 \
+            --slave /usr/bin/g++ g++ /usr/bin/g++-12
+          sudo update-alternatives --set gcc /usr/bin/gcc-12
+          gcc --version | head -1
+          g++ --version | head -1
+      - name: Build focused native MAME archives
+        env:
+          JOBS: "4"
+        # gcc 12 turns some MAME warnings into errors; see the README.
+        run: scripts/build_mame_core.sh --regen NOWERROR=1
+      - name: Configure the real product
+        run: >-
+          cmake -S . -B build-prototype -G "Unix Makefiles"
+          -DCMAKE_BUILD_TYPE=Release
+          -DPROPHECY_USE_FAKE_ENGINE=OFF
+          -DPROPHECY_COPY_PLUGIN_AFTER_BUILD=OFF
+          -DBUILD_TESTING=ON
+      - name: Build real VST3, standalone, tests, and artifact host
+        run: >-
+          cmake --build build-prototype --parallel 4 --target
+          ProphecyPlugin_VST3
+          ProphecyPlugin_Standalone
+          ProphecyArtifactHost
+          ProphecyPluginLatencyHost
+          ProphecyPluginTimingHost
+          ProphecyPluginRtSafetyTest
+          ProphecyMultiInstanceContractTest
+          ProphecyEngineLifecycleTest
+          ProphecyAudioTimelineTest
+      - name: Run no-ROM product and publication gates
+        env:
+          PROPHECY_FORCE_NO_ROM: "1"
+        run: |
+          xvfb-run -a ctest --test-dir build-prototype --output-on-failure \
+            -R '^(audio_timeline|alpha_release_policy|mame_sdk|multi_instance_contract|plugin_rt_safety|product_identity|release_licensing|run_headless_midi_stress)$'
+          xvfb-run -a build-prototype/ProphecyArtifactHost_artefacts/Release/ProphecyArtifactHost \
+            --plugin build-prototype/ProphecyPlugin_artefacts/Release/VST3/Profligacy.vst3 \
+            --receipt "$RUNNER_TEMP/real-engine-linux-x64.json" \
+            --wav "$RUNNER_TEMP/real-engine-linux-x64.wav" \
+            --seconds 1
+      - name: Run clean-room three-DSP packaged E2E
+        run: >-
+          xvfb-run -a python3 -B scripts/run_ci_rom_e2e.py
+          --artifact-host build-prototype/ProphecyArtifactHost_artefacts/Release/ProphecyArtifactHost
+          --rt-safety-host build-prototype/ProphecyPluginRtSafetyTest
+          --lifecycle-host build-prototype/ProphecyEngineLifecycleTest
+          --plugin build-prototype/ProphecyPlugin_artefacts/Release/VST3/Profligacy.vst3
+          --work "$RUNNER_TEMP/clean-room-three-dsp"
+          --seconds 6
+          --require-jit-telemetry
+      - name: Check the products' shared-library needs
+        run: |
+          set -o pipefail
+          shopt -s nullglob
+          sos=(build-prototype/ProphecyPlugin_artefacts/Release/VST3/Profligacy.vst3/Contents/x86_64-linux/Profligacy.so)
+          if [ "${#sos[@]}" -ne 1 ]; then
+            echo "::error::expected one VST3 shared object, found ${#sos[@]}"
+            exit 1
+          fi
+          status=0
+          for binary in "${sos[0]}" build-prototype/ProphecyPlugin_artefacts/Release/Standalone/Profligacy; do
+            echo "== $binary"
+            readelf -d "$binary" | awk '/NEEDED/ { print "  needs " $NF }'
+            echo "  newest glibc symbol: $(objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
+            echo "  newest libstdc++ symbol: $(objdump -T "$binary" | grep -o 'GLIBCXX_[0-9.]*' | sort -uV | tail -1)"
+            if ldd "$binary" | grep 'not found'; then
+              echo "::error::$binary needs a library this runner does not have"
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: Package Linux alpha ZIP
+        run: |
+          package="$RUNNER_TEMP/Profligacy-1.0.0-alpha.9-Linux-x64-experimental"
+          mkdir -p "$package"
+          cp -a build-prototype/ProphecyPlugin_artefacts/Release/VST3/Profligacy.vst3 "$package/Profligacy.vst3"
+          cp -a build-prototype/ProphecyPlugin_artefacts/Release/Standalone/Profligacy "$package/Profligacy"
+          cp release/GITHUB_ALPHA_RELEASE_NOTES.md "$package/README.md"
+          (cd "$RUNNER_TEMP" && zip -r -X -9 "$(basename "$package").zip" "$(basename "$package")")
+          (cd "$RUNNER_TEMP" && sha256sum "$(basename "$package").zip") > "$package.zip.sha256"
+          unzip -l "$package.zip"
+          cat "$package.zip.sha256"
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: Profligacy-1.0.0-alpha.9-Linux-x64-experimental-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/Profligacy-1.0.0-alpha.9-Linux-x64-experimental.zip
+            ${{ runner.temp }}/Profligacy-1.0.0-alpha.9-Linux-x64-experimental.zip.sha256
           retention-days: 7
           if-no-files-found: error
