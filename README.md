@@ -83,7 +83,7 @@ The original panel is quite button-driven. It's a bit nicer in the real hardware
 
 I can test macOS on ARM and Intel processors (currently not building a release for macOS/x64; let me know if you want it). A couple alpha testers have it running on Windows/x64.
 
-Linux/x64 builds from source (VST3 and Standalone; there is no Linux release yet). Tested on Ubuntu 25.10 with gcc 15, and by [@eufex](https://github.com/joelanders/profligacy/issues/23) on Debian 12 with gcc 12 (VST3 in Ardour, REAPER, Bespoke Synth and Carla):
+Linux/x64 has an experimental download (VST3 and Standalone, built on Ubuntu 22.04) and builds from source. Tested on Ubuntu 25.10 with gcc 15, and by [@eufex](https://github.com/joelanders/profligacy/issues/23) on Debian 12 with gcc 12 (VST3 in Ardour, REAPER, Bespoke Synth and Carla):
 
 ```sh
 sudo apt install build-essential cmake git python3 python3-numpy pkg-config \
